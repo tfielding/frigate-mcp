@@ -31,10 +31,16 @@ type catalogCache struct {
 	fetched time.Time
 }
 
-func (c *catalogCache) get(ctx context.Context) (*catalog, error) {
+// get returns the cached catalog, re-reading Frigate's config when it's older than ttl.
+func (c *catalogCache) get(ctx context.Context) (*catalog, error) { return c.load(ctx, false) }
+
+// refresh re-reads Frigate's config even if the cached catalog is still fresh.
+func (c *catalogCache) refresh(ctx context.Context) (*catalog, error) { return c.load(ctx, true) }
+
+func (c *catalogCache) load(ctx context.Context, force bool) (*catalog, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cur != nil && time.Since(c.fetched) < c.ttl {
+	if !force && c.cur != nil && time.Since(c.fetched) < c.ttl {
 		return c.cur, nil
 	}
 	cfg, err := c.src.Config(ctx)

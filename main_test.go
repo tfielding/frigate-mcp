@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -107,6 +108,8 @@ func (f *fakeFrigate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		    "bedroom":    {"enabled": true, "objects": {"track": ["person"]}},
 		    "old_cam":    {"enabled": false, "objects": {"track": ["bird"]}}
 		  }}`, f.semantic)
+	case p == "/api/version":
+		fmt.Fprint(w, "0.18.1-6ef3a7b")
 	case p == "/api/stats":
 		fmt.Fprint(w, `{
 		  "cameras": {
@@ -861,12 +864,30 @@ func TestBadLoginIsReported(t *testing.T) {
 	g := httptest.NewServer(&fakeFrigate{})
 	t.Cleanup(g.Close)
 	err := frigate.New(g.URL, "viewer", "wrong", time.Second, false).Ping(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "wrong FRIGATE_USERNAME or FRIGATE_PASSWORD") {
+	if err == nil || !strings.Contains(err.Error(), "wrong FRIGATE_USERNAME or FRIGATE_PASSWORD") || !errors.Is(err, frigate.ErrAuth) {
 		t.Fatalf("got %v", err)
 	}
 	err = frigate.New(g.URL, "", "", time.Second, false).Ping(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "use the internal port 5000") {
+	if err == nil || !strings.Contains(err.Error(), "use the internal port 5000") || !errors.Is(err, frigate.ErrAuth) {
 		t.Fatalf("got %v", err)
+	}
+	// A Frigate that's down isn't a login problem, even though the login request is what failed.
+	g.Close()
+	err = frigate.New(g.URL, "viewer", "pw", time.Second, false).Ping(context.Background())
+	if err == nil || errors.Is(err, frigate.ErrAuth) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPingIsCheap(t *testing.T) {
+	fake := &fakeFrigate{}
+	g := httptest.NewServer(fake)
+	t.Cleanup(g.Close)
+	if err := frigate.New(g.URL, "viewer", "pw", time.Second, false).Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 || !strings.HasPrefix(fake.requests[0], "/api/version?") {
+		t.Fatalf("requests: %v", fake.requests)
 	}
 }
 

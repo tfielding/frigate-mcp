@@ -23,6 +23,17 @@ const maxImageBytes = 15 << 20
 // ErrNotFound is returned when Frigate has no such item (or no image for it).
 var ErrNotFound = errors.New("not found")
 
+// ErrAuth matches errors where Frigate rejected the login, or needs one that isn't configured.
+// The error's own message says what to fix.
+var ErrAuth = errors.New("frigate authentication failed")
+
+type authError string
+
+func (e authError) Error() string      { return string(e) }
+func (authError) Is(target error) bool { return target == ErrAuth }
+
+func authErrorf(format string, args ...any) error { return authError(fmt.Sprintf(format, args...)) }
+
 // Client talks to Frigate's API. With a username it logs in on the authenticated port (8971) and
 // sends the session token as a bearer token, logging in again when it expires. Without one it
 // expects the internal unauthenticated port (5000).
@@ -247,14 +258,10 @@ func (c *Client) Config(ctx context.Context) (*Config, error) {
 	return &cfg, nil
 }
 
-// Reviews returns review items in a time range, newest first. severity is "alert", "detection" or "".
-func (c *Client) Reviews(ctx context.Context, f Filter, severity string) ([]Review, error) {
-	q := f.values()
-	if severity != "" {
-		q.Set("severity", severity)
-	}
+// Reviews returns review items of both severities in a time range, newest first.
+func (c *Client) Reviews(ctx context.Context, f Filter) ([]Review, error) {
 	var out []Review
-	if err := c.getJSON(ctx, "/api/review", q, 32<<20, &out); err != nil {
+	if err := c.getJSON(ctx, "/api/review", f.values(), 32<<20, &out); err != nil {
 		return nil, err
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.After(out[j].Start.Time) })
@@ -382,9 +389,10 @@ func (c *Client) Stats(ctx context.Context) (*Stats, error) {
 	return &s, nil
 }
 
-// Ping checks that Frigate is reachable (and, with a username, that login works).
+// Ping checks that Frigate is reachable (and, with a username, that login works). It asks for
+// the version, a few bytes, since /healthz calls it on every Docker health check.
 func (c *Client) Ping(ctx context.Context) error {
-	_, _, err := c.do(ctx, "/api/config", nil, 16<<20)
+	_, _, err := c.do(ctx, "/api/version", nil, 4096)
 	return err
 }
 
@@ -458,9 +466,9 @@ func (c *Client) do(ctx context.Context, path string, q url.Values, limit int64)
 		switch {
 		case unauthorized:
 			if c.user == "" {
-				return nil, "", fmt.Errorf("frigate %s: authentication required; set FRIGATE_USERNAME and FRIGATE_PASSWORD, or use the internal port 5000", path)
+				return nil, "", authErrorf("frigate %s: authentication required; set FRIGATE_USERNAME and FRIGATE_PASSWORD, or use the internal port 5000", path)
 			}
-			return nil, "", fmt.Errorf("frigate %s: not authorized", path)
+			return nil, "", authErrorf("frigate %s: not authorized", path)
 		case resp.StatusCode == http.StatusForbidden:
 			return nil, "", fmt.Errorf("frigate %s: the Frigate user has no access to this", path)
 		case resp.StatusCode == http.StatusNotFound:
@@ -500,9 +508,9 @@ func (c *Client) session(ctx context.Context, fresh bool) (string, error) {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
-		return "", errors.New("frigate login failed: wrong FRIGATE_USERNAME or FRIGATE_PASSWORD")
+		return "", authErrorf("frigate login failed: wrong FRIGATE_USERNAME or FRIGATE_PASSWORD")
 	case http.StatusNotFound:
-		return "", errors.New("frigate login: authentication is disabled in Frigate; leave FRIGATE_USERNAME empty")
+		return "", authErrorf("frigate login: authentication is disabled in Frigate; leave FRIGATE_USERNAME empty")
 	default:
 		return "", fmt.Errorf("frigate login: %s: %s", resp.Status, message(msg))
 	}
@@ -513,7 +521,7 @@ func (c *Client) session(ctx context.Context, fresh bool) (string, error) {
 			return c.token, nil
 		}
 	}
-	return "", errors.New("frigate login: no session token in the response")
+	return "", authErrorf("frigate login: no session token in the response")
 }
 
 func message(body []byte) string {
@@ -530,8 +538,8 @@ func message(body []byte) string {
 		}
 	}
 	s := strings.TrimSpace(string(body))
-	if len(s) > 200 {
-		s = s[:200]
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200])
 	}
 	return s
 }

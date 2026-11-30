@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -18,7 +20,7 @@ import (
 // Source is the Frigate backend (implemented by frigate.Client).
 type Source interface {
 	Config(ctx context.Context) (*frigate.Config, error)
-	Reviews(ctx context.Context, f frigate.Filter, severity string) ([]frigate.Review, error)
+	Reviews(ctx context.Context, f frigate.Filter) ([]frigate.Review, error)
 	Review(ctx context.Context, id string) (*frigate.Review, error)
 	Events(ctx context.Context, f frigate.Filter) ([]frigate.Event, error)
 	Event(ctx context.Context, id string) (*frigate.Event, error)
@@ -235,7 +237,9 @@ func (t *Toolset) Watch(ctx context.Context) {
 }
 
 func (t *Toolset) sync(ctx context.Context) {
-	cat, err := t.cat.get(ctx)
+	// Bypass the cache: Watch ticks at the cache's TTL, so a cached read could be up to a whole
+	// period old and delay noticing a change by another tick.
+	cat, err := t.cat.refresh(ctx)
 	if err != nil {
 		slog.Warn("frigate config not available", "err", err)
 		return
@@ -337,7 +341,7 @@ func (t *Toolset) selectReviews(ctx context.Context, severityArg, camera string,
 		sel.where = cams[0]
 	}
 	// One query for both severities, so the counts cover everything even when only alerts are listed.
-	items, err := t.src.Reviews(ctx, frigate.Filter{Cameras: cams, After: after, Before: before}, "")
+	items, err := t.src.Reviews(ctx, frigate.Filter{Cameras: cams, After: after, Before: before})
 	if err != nil {
 		slog.Error("review query", "err", err)
 		return sel, unavailable(err)
@@ -733,7 +737,7 @@ func unavailable(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return errors.New("frigate didn't answer in time (details in the frigate-mcp log)")
-	case strings.Contains(err.Error(), "login") || strings.Contains(err.Error(), "authori"):
+	case errors.Is(err, frigate.ErrAuth):
 		return errors.New("frigate-mcp can't log in to Frigate (details in the frigate-mcp log)")
 	}
 	return errors.New("frigate is unreachable or returned an error (details in the frigate-mcp log)")
@@ -781,16 +785,19 @@ func dedupe(in []string) []string {
 }
 
 func capitalize(s string) string {
-	if s == "" {
+	r, size := utf8.DecodeRuneInString(s)
+	if size == 0 {
 		return s
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	return string(unicode.ToUpper(r)) + s[size:]
 }
 
+// oneLine collapses whitespace and cuts s to at most n characters (not bytes, so a multi-byte
+// character is never split).
 func oneLine(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > n {
-		s = s[:n] + "…"
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n]) + "…"
 	}
 	return s
 }

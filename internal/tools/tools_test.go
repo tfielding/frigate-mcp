@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -425,5 +426,48 @@ func TestAgo(t *testing.T) {
 		if got := ago(d); got != want {
 			t.Errorf("ago(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+func TestTextHelpersKeepCharactersWhole(t *testing.T) {
+	if got := oneLine("Café  au\nlait", 4); got != "Café…" {
+		t.Errorf("oneLine: got %q", got)
+	}
+	if got := oneLine("短い説明です", 3); got != "短い説…" {
+		t.Errorf("oneLine: got %q", got)
+	}
+	if got := oneLine("short", 10); got != "short" {
+		t.Errorf("oneLine: got %q", got)
+	}
+	for in, want := range map[string]string{"": "", "alert": "Alert", "élan": "Élan"} {
+		if got := capitalize(in); got != want {
+			t.Errorf("capitalize(%q): got %q, want %q", in, got, want)
+		}
+	}
+}
+
+// configSource is a Source that only answers Config, counting the calls.
+type configSource struct {
+	Source
+	calls int
+}
+
+func (s *configSource) Config(context.Context) (*frigate.Config, error) {
+	s.calls++
+	return &frigate.Config{}, nil
+}
+
+func TestCatalogRefreshBypassesCache(t *testing.T) {
+	src := &configSource{}
+	c := &catalogCache{src: src, ttl: time.Hour}
+	ctx := context.Background()
+	c.get(ctx)
+	c.get(ctx)
+	if src.calls != 1 {
+		t.Fatalf("get within ttl: %d config reads, want 1", src.calls)
+	}
+	c.refresh(ctx)
+	if src.calls != 2 {
+		t.Fatalf("refresh: %d config reads, want 2", src.calls)
 	}
 }
