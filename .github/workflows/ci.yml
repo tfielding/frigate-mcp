@@ -29,6 +29,8 @@ jobs:
         with:
           version: latest
           install-go: false
+          # Skip the action's cache: it pins a Node 20 actions/cache (deprecated).
+          use-cache: false
       - name: test
         run: go test -race ./...
 
