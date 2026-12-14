@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/tfielding/frigate-mcp/internal/app"
 	"github.com/tfielding/frigate-mcp/internal/frigate"
 )
 
@@ -154,7 +155,7 @@ func (t *Toolset) cameraFrame(ctx context.Context, _ *mcp.CallToolRequest, in Fr
 	jpg, err := l.render(pics, labels)
 	if err != nil {
 		slog.Error("get_camera_frame: encode", "err", err)
-		return nil, nil, errors.New("couldn't build the picture (details in the frigate-mcp log)")
+		return nil, nil, fmt.Errorf("couldn't build the picture (details in the %s log)", app.Name)
 	}
 	slog.Info("get_camera_frame", "camera", camera, "compare", true, "missing", missing, "bytes", len(jpg))
 	return imageResult(b.String(), jpg), nil, nil

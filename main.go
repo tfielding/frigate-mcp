@@ -21,6 +21,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/tfielding/frigate-mcp/internal/app"
 	"github.com/tfielding/frigate-mcp/internal/frigate"
 	"github.com/tfielding/frigate-mcp/internal/tools"
 )
@@ -92,11 +93,11 @@ func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	healthcheck := flag.Bool("healthcheck", false, "check the running server's /healthz and exit 0 if healthy (for Docker's HEALTHCHECK)")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: frigate-mcp [-version] [-healthcheck]\n\nConfigured with environment variables; see the README.\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [-version] [-healthcheck]\n\nConfigured with environment variables; see the README.\n", app.Name)
 	}
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("frigate-mcp", version)
+		fmt.Println(app.Name, version)
 		return
 	}
 	if *healthcheck {
@@ -145,7 +146,7 @@ func run() error {
 }
 
 func newHandler(ctx context.Context, src *frigate.Client, cfg config) (http.Handler, *tools.Toolset) {
-	server := mcp.NewServer(&mcp.Implementation{Name: "frigate-mcp", Version: version}, nil)
+	server := mcp.NewServer(&mcp.Implementation{Name: app.Name, Version: version}, nil)
 	ts := tools.Register(ctx, server, src, cfg.opt)
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 

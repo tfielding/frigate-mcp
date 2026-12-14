@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/tfielding/frigate-mcp/internal/app"
 	"github.com/tfielding/frigate-mcp/internal/frigate"
 )
 
@@ -736,11 +737,11 @@ func visibleEvents(evs []frigate.Event, cat *catalog) []frigate.Event {
 func unavailable(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return errors.New("frigate didn't answer in time (details in the frigate-mcp log)")
+		return fmt.Errorf("frigate didn't answer in time (details in the %s log)", app.Name)
 	case errors.Is(err, frigate.ErrAuth):
-		return errors.New("frigate-mcp can't log in to Frigate (details in the frigate-mcp log)")
+		return fmt.Errorf("%s can't log in to Frigate (details in the %s log)", app.Name, app.Name)
 	}
-	return errors.New("frigate is unreachable or returned an error (details in the frigate-mcp log)")
+	return fmt.Errorf("frigate is unreachable or returned an error (details in the %s log)", app.Name)
 }
 
 func errorResult(s string) *mcp.CallToolResult {

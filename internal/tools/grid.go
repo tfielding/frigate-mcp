@@ -20,6 +20,7 @@ import (
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
 
+	"github.com/tfielding/frigate-mcp/internal/app"
 	"github.com/tfielding/frigate-mcp/internal/frigate"
 )
 
@@ -177,7 +178,7 @@ func (t *Toolset) grid(ctx context.Context, a gridAnswer) *mcp.CallToolResult {
 	jpg, err := l.render(pics, labels)
 	if err != nil {
 		slog.Error(tool+": encode", "err", err)
-		return errorResult("couldn't build the picture grid (details in the frigate-mcp log)")
+		return errorResult(fmt.Sprintf("couldn't build the picture grid (details in the %s log)", app.Name))
 	}
 	slog.Info(tool, "period", a.period, "shown", len(tiles), "missing", missing, "bytes", len(jpg))
 	return imageResult(b.String(), jpg)
