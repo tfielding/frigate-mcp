@@ -3,14 +3,19 @@ package tools
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/image/draw"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/tfielding/frigate-mcp/internal/frigate"
 )
@@ -446,15 +451,34 @@ func TestTextHelpersKeepCharactersWhole(t *testing.T) {
 	}
 }
 
-// configSource is a Source that only answers Config, counting the calls.
+// configSource is a Source that only answers Config, counting the calls. The semantic-search
+// flag can be flipped while Watch is running.
 type configSource struct {
 	Source
-	calls int
+	mu       sync.Mutex
+	semantic bool
+	calls    int
 }
 
 func (s *configSource) Config(context.Context) (*frigate.Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.calls++
-	return &frigate.Config{}, nil
+	var cfg frigate.Config
+	cfg.SemanticSearch.Enabled = s.semantic
+	return &cfg, nil
+}
+
+func (s *configSource) setSemantic(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.semantic = on
+}
+
+func (s *configSource) reads() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
 }
 
 func TestCatalogRefreshBypassesCache(t *testing.T) {
@@ -463,11 +487,80 @@ func TestCatalogRefreshBypassesCache(t *testing.T) {
 	ctx := context.Background()
 	c.get(ctx)
 	c.get(ctx)
-	if src.calls != 1 {
-		t.Fatalf("get within ttl: %d config reads, want 1", src.calls)
+	if src.reads() != 1 {
+		t.Fatalf("get within ttl: %d config reads, want 1", src.reads())
 	}
 	c.refresh(ctx)
-	if src.calls != 2 {
-		t.Fatalf("refresh: %d config reads, want 2", src.calls)
+	if src.reads() != 2 {
+		t.Fatalf("refresh: %d config reads, want 2", src.reads())
+	}
+}
+
+func TestWatch(t *testing.T) {
+	src := &configSource{}
+	ts := &Toolset{src: src, server: mcp.NewServer(&mcp.Implementation{Name: "test"}, nil),
+		refresh: 5 * time.Millisecond,
+		cat:     &catalogCache{src: src, ttl: time.Hour}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { ts.Watch(ctx); close(done) }()
+
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	searching := func() bool {
+		ts.mu.Lock()
+		defer ts.mu.Unlock()
+		return ts.search
+	}
+
+	waitFor("the first config read", func() bool { return src.reads() >= 1 })
+	src.setSemantic(true)
+	waitFor("search_events registered", searching)
+	src.setSemantic(false)
+	waitFor("search_events removed", func() bool { return !searching() })
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Watch did not return when ctx ended")
+	}
+}
+
+func TestErrorResult(t *testing.T) {
+	res := errorResult("frigate is down")
+	if !res.IsError {
+		t.Error("IsError = false, want true")
+	}
+	if len(res.Content) != 1 {
+		t.Fatalf("content: %d items, want 1", len(res.Content))
+	}
+	txt, ok := res.Content[0].(*mcp.TextContent)
+	if !ok || txt.Text != "frigate is down" {
+		t.Errorf("content = %#v, want the text %q", res.Content[0], "frigate is down")
+	}
+}
+
+func TestUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{context.DeadlineExceeded, "frigate didn't answer in time (details in the frigate-mcp log)"},
+		{fmt.Errorf("login: %w", frigate.ErrAuth), "frigate-mcp can't log in to Frigate (details in the frigate-mcp log)"},
+		{errors.New("connection refused"), "frigate is unreachable or returned an error (details in the frigate-mcp log)"},
+	} {
+		if got := unavailable(tc.err); got == nil || got.Error() != tc.want {
+			t.Errorf("unavailable(%v) = %v, want %q", tc.err, got, tc.want)
+		}
 	}
 }
